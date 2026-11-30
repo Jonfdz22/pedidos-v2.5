@@ -1,4 +1,4 @@
-const C = 'fc-relma-v23-permisos-pestanas';
+const C = 'fc-relma-v24-formulas-excel-pedido';
 
 // Recursos que SIEMPRE se cachean al instalar
 const PRECACHE = [
