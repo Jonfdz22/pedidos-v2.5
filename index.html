@@ -7180,17 +7180,33 @@ function exportarExcel() {
   aoa.push(['', '', 'Fecha', fecha]);
   aoa.push(['', '', 'Usuario', usuarioLogueado || '']);
   aoa.push(['Rex', 'Descripción', 'Pido', 'Existencia', 'Total pz', 'Precio', 'Importe', 'UM', 'Fuente', 'Agregado por', 'Fecha registro']);
+  const primeraFila = aoa.length + 1;
   let totPido = 0, totExist = 0, totPz = 0, totImp = 0;
   pedidoFiltrado.forEach(p => {
-    const e = getExistencias(p.sku);
-    const ex = e !== null ? e : 0;
-    const tpz = p.cantidad + ex;
-    const imp = p.precio * p.cantidad;
-    totPido += p.cantidad; totExist += ex; totPz += tpz; totImp += imp;
-    aoa.push([p.sku, p.descripcion, p.cantidad, ex, tpz, p.precio || 0, imp, p.um, p.fuente || '', p.agregadoPor || '', fmtFecha(p.fecha)]);
+    const fila = aoa.length + 1;
+    const cantidad = Number(p.cantidad) || 0;
+    const existencia = Number(getExistencias(p.sku)) || 0;
+    const precio = Number(p.precio) || 0;
+    const totalPiezas = cantidad + existencia;
+    const importe = cantidad * precio;
+    totPido += cantidad;
+    totExist += existencia;
+    totPz += totalPiezas;
+    totImp += importe;
+    aoa.push([
+      p.sku, p.descripcion, cantidad, existencia,
+      { t: 'n', f: `SUM(C${fila}:D${fila})`, v: totalPiezas },
+      precio, { t: 'n', f: `C${fila}*F${fila}`, v: importe },
+      p.um, p.fuente || '', p.agregadoPor || '', fmtFecha(p.fecha)
+    ]);
+  });
+  const ultimaFila = aoa.length;
+  const sumaColumna = (columna, valor) => ({
+    t: 'n', f: `SUM(${columna}${primeraFila}:${columna}${ultimaFila})`, v: valor
   });
   aoa.push([]);
-  aoa.push(['', 'TOTALES', totPido, totExist, totPz, '', totImp, '', '', '', '']);
+  aoa.push(['', 'TOTALES', sumaColumna('C', totPido), sumaColumna('D', totExist),
+    sumaColumna('E', totPz), '', sumaColumna('G', totImp), '', '', '', '']);
   for (let i = 0; i < 8; i++) aoa.push(['', '', '', '', '', '', '', '', '', '', '']);
   const ws = XLSX.utils.aoa_to_sheet(aoa);
   ws['!cols'] = [{ wch: 18 }, { wch: 40 }, { wch: 8 }, { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 8 }, { wch: 10 }, { wch: 14 }, { wch: 20 }];
