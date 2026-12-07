@@ -1,4 +1,4 @@
-const C = 'fc-relma-v24-formulas-excel-pedido';
+const C = 'fc-relma-v25-icono-instalacion';
 
 // Recursos que SIEMPRE se cachean al instalar
 const PRECACHE = [
@@ -6,7 +6,10 @@ const PRECACHE = [
   './index.html',
   './sesiones-muebles.js',
   './manifest.json',
-  './icon.svg',
+  './icons/fc-relma-180.png',
+  './icons/fc-relma-192.png',
+  './icons/fc-relma-512.png',
+  './icons/fc-relma-maskable-512.png',
   'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js',
   'https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js',
   'https://cdn.jsdelivr.net/npm/@zxing/library@0.20.0/umd/index.min.js',
