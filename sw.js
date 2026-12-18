@@ -1,4 +1,4 @@
-const C = 'fc-relma-v26-precios-venta-globales';
+const C = 'fc-relma-v27-precios-base-de-datos';
 
 // Recursos que SIEMPRE se cachean al instalar
 const PRECACHE = [

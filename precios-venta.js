@@ -3,8 +3,8 @@
 
   const $ = id => document.getElementById(id);
   const panel = $('ventaPreciosAdmin');
-  const estadoCaja = $('ventaPreciosEstadoCaja');
   const archivo = $('ventaPreciosArchivo');
+  const mensaje = $('ventaPreciosMensaje');
   const formulario = $('ventaPreciosPublicar');
   const correo = $('ventaPreciosCorreo');
   const clave = $('ventaPreciosClave');
@@ -25,8 +25,13 @@
   const encabezado = valor => String(valor ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .trim().toUpperCase().replace(/[.:]+/g, '').replace(/\s+/g, ' ');
 
-  function puedePublicar() {
-    return permisoPestana('ventas') && _esAdminSesion();
+  function puedeAdministrar() {
+    return permisoPestana('baseDatos') && _esAdminSesion();
+  }
+
+  function mostrarMensaje(texto) {
+    mensaje.textContent = texto;
+    mensaje.hidden = !texto;
   }
 
   function reiniciarVistaPrevia() {
@@ -35,15 +40,15 @@
     formulario.reset();
     formulario.hidden = true;
     archivo.value = '';
-    $('ventaPreciosMensaje').textContent = '';
+    $('ventaPreciosResumen').textContent = '';
+    $('ventaPreciosOmitidos').textContent = '';
+    $('ventaPreciosVistaPrevia').replaceChildren();
+    mostrarMensaje('');
   }
 
   function actualizarAcceso() {
-    panel.hidden = !puedePublicar();
-    if (panel.hidden) {
-      panel.open = false;
-      reiniciarVistaPrevia();
-    }
+    panel.hidden = !puedeAdministrar();
+    if (panel.hidden) reiniciarVistaPrevia();
   }
 
   function mostrarEstado() {
@@ -52,8 +57,6 @@
     $('ventaPreciosEstado').textContent = fecha
       ? `${lista.size.toLocaleString('es-MX')} precios publicados · ${fechaTexto}${conexion ? '' : ' · Sin sincronizar'}`
       : (conexion ? 'Todavía no hay una lista publicada.' : 'Esperando conexión para consultar la lista.');
-    estadoCaja.hidden = conexion || !fecha;
-    estadoCaja.textContent = fecha ? `Última lista guardada · ${fechaTexto}` : '';
   }
 
   function cargarCatalogo(nuevo) {
@@ -107,7 +110,7 @@
 
   function refrescar() {
     revisarOrigen();
-    if (!permisoPestana('ventas') || !supabaseClient || !navigator.onLine) {
+    if ((!permisoPestana('ventas') && !puedeAdministrar()) || !supabaseClient || !navigator.onLine) {
       conexion = false;
       mostrarEstado();
       return Promise.resolve(false);
@@ -217,6 +220,7 @@
     for (const [sku, p] of cambios.slice(0, 20)) {
       const fila = muestra.insertRow();
       fila.insertCell().textContent = sku;
+      fila.insertCell().textContent = p.descripcion || '—';
       const vigente = lista.get(sku);
       fila.insertCell().textContent = vigente ? dinero.format(vigente.precio) : '—';
       fila.insertCell().textContent = dinero.format(p.precio);
@@ -225,7 +229,7 @@
       ? 'Importe vacío, cero o inválido, o clave no válida. ' + omitidos.slice(0, 8).join(' / ')
       : '';
     if (!cambios.length) {
-      $('ventaPreciosMensaje').textContent = 'La lista publicada ya contiene estos precios.';
+      mostrarMensaje('La lista publicada ya contiene estos precios.');
       return;
     }
     if (cambios.length > 20) $('ventaPreciosResumen').textContent += ' Se muestran los primeros 20 cambios.';
@@ -237,28 +241,27 @@
   async function seleccionarArchivo() {
     const file = archivo.files[0];
     reiniciarVistaPrevia();
-    if (!file || !puedePublicar() || publicando) return;
+    if (!file || !puedeAdministrar() || publicando) return;
     revisarOrigen();
     const turno = seleccion;
-    const mensaje = $('ventaPreciosMensaje');
-    mensaje.textContent = 'Revisando el Excel…';
+    mostrarMensaje('Revisando el Excel…');
     try {
       if (file.size > 12 * 1024 * 1024) throw new Error('Selecciona un Excel de hasta 12 MB.');
       const libro = XLSX.read(await file.arrayBuffer(), { type: 'array' });
       const resultado = analizarExcel(libro);
       const online = await refrescar();
-      if (turno !== seleccion || !puedePublicar()) return;
+      if (turno !== seleccion || !puedeAdministrar()) return;
       if (!online) throw new Error('Conéctate para comparar el Excel con la lista publicada y vuelve a seleccionarlo.');
       mostrarVistaPrevia(resultado);
-      if (vistaPrevia) mensaje.textContent = file.name;
+      if (vistaPrevia) mostrarMensaje(file.name);
     } catch (error) {
-      if (turno === seleccion) mensaje.textContent = error.message || 'No se pudo leer el Excel.';
+      if (turno === seleccion) mostrarMensaje(error.message || 'No se pudo leer el Excel.');
     }
   }
 
   async function publicar(event) {
     event.preventDefault();
-    if (!puedePublicar() || !vistaPrevia || !supabaseClient || publicando) return;
+    if (!puedeAdministrar() || !vistaPrevia || !supabaseClient || publicando) return;
     const preview = vistaPrevia;
     const cliente = supabaseClient;
     const email = correo.value.trim();
@@ -266,9 +269,8 @@
     clave.value = '';
     if (!email || !password) return;
     const turno = seleccion;
-    const mensaje = $('ventaPreciosMensaje');
     publicando = botonPublicar.disabled = cancelar.disabled = archivo.disabled = true;
-    mensaje.textContent = 'Publicando los precios…';
+    mostrarMensaje('Publicando los precios…');
     let publicador;
     try {
       publicador = supabase.createClient(configSupabase.url, configSupabase.key, {
@@ -276,7 +278,7 @@
       });
       const acceso = await publicador.auth.signInWithPassword({ email, password });
       if (acceso.error) throw acceso.error;
-      if (turno !== seleccion || cliente !== supabaseClient || !puedePublicar()) return;
+      if (turno !== seleccion || cliente !== supabaseClient || !puedeAdministrar()) return;
       const { data, error } = await publicador.rpc('relma_publicar_precios_venta', {
         p_version: preview.version, p_precios: preview.precios
       });
@@ -287,21 +289,21 @@
       mostrarEstado();
       if (turno === seleccion) {
         reiniciarVistaPrevia();
-        mensaje.textContent = 'Precios publicados en todas las sucursales.';
+        mostrarMensaje('Precios publicados en todas las sucursales.');
       }
     } catch (error) {
       if (turno !== seleccion) return;
       if (error.code === '40001') {
         reiniciarVistaPrevia();
         void refrescar();
-        mensaje.textContent = 'La lista se actualizó durante la revisión. Selecciona el Excel de nuevo para comparar.';
+        mostrarMensaje('La lista se actualizó durante la revisión. Selecciona el Excel de nuevo para comparar.');
       } else {
-        mensaje.textContent = {
-          invalid_credentials: 'Revisa el correo y la contraseña de publicación.',
+        mostrarMensaje({
+          invalid_credentials: 'Revisa el correo y la contraseña de la cuenta autorizada en Supabase.',
           email_not_confirmed: 'Confirma el correo del administrador antes de publicar.',
-          '42501': 'Esta cuenta de Supabase no tiene permiso para publicar precios.',
+          '42501': 'Esta cuenta de Supabase todavía no está autorizada para publicar precios.',
           '22023': 'La carga supera el tamaño permitido o contiene precios inválidos.'
-        }[error.code] || 'No se pudo confirmar la publicación. Revisa la conexión e inténtalo nuevamente.';
+        }[error.code] || 'No se pudo confirmar la publicación. Revisa la conexión e inténtalo nuevamente.');
       }
     } finally {
       void publicador?.auth.signOut({ scope: 'local' }).catch(() => {});
@@ -312,14 +314,13 @@
   archivo.addEventListener('change', seleccionarArchivo);
   formulario.addEventListener('submit', publicar);
   cancelar.addEventListener('click', reiniciarVistaPrevia);
-  panel.addEventListener('toggle', () => { if (panel.open) void refrescar(); });
   window.addEventListener('online', refrescar);
   window.addEventListener('offline', () => { conexion = false; mostrarEstado(); });
-  function refrescarEnVentas() {
-    if (!document.hidden && tabActual === 'ventas') void refrescar();
+  function refrescarPestanaActiva() {
+    if (!document.hidden && (tabActual === 'ventas' || (tabActual === 'baseDatos' && puedeAdministrar()))) void refrescar();
   }
-  document.addEventListener('visibilitychange', refrescarEnVentas);
-  setInterval(refrescarEnVentas, 15000);
+  document.addEventListener('visibilitychange', refrescarPestanaActiva);
+  setInterval(refrescarPestanaActiva, 15000);
   window.preciosVenta = {
     actualizarAcceso,
     refrescar,
@@ -327,5 +328,5 @@
     obtener: sku => { revisarOrigen(); return lista.get(skuNormalizado(sku)); }
   };
   actualizarAcceso();
-  refrescarEnVentas();
+  refrescarPestanaActiva();
 })();

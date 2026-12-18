@@ -568,6 +568,30 @@
     <label class="small" style="display:block; margin-top:12px;">📊 Excel de inventario de esta sucursal</label>
     <input type="file" id="bdInvInput" accept=".xlsx,.xls,.csv" onchange="procesarInventario(event)">
     <div id="bdInfoInv" class="small" style="margin-top:4px;"></div>
+    <div id="ventaPreciosAdmin" hidden style="margin-top:12px;">
+      <label class="small" for="ventaPreciosArchivo" style="display:block;">📊 Excel de precios de venta · Todas las sucursales</label>
+      <input type="file" id="ventaPreciosArchivo" accept=".xlsx,.xls">
+      <div id="ventaPreciosEstado" class="small" style="margin-top:4px;" aria-live="polite"></div>
+      <p id="ventaPreciosMensaje" class="small" role="status" hidden></p>
+      <form id="ventaPreciosPublicar" hidden>
+        <p class="small" id="ventaPreciosResumen"></p>
+        <div class="tabla-scroll" style="max-height:260px;margin-bottom:10px;">
+          <table>
+            <thead><tr><th>Clave</th><th>Descripción</th><th>Precio publicado</th><th>Precio del Excel</th></tr></thead>
+            <tbody id="ventaPreciosVistaPrevia"></tbody>
+          </table>
+        </div>
+        <div class="small" id="ventaPreciosOmitidos"></div>
+        <label class="small" for="ventaPreciosCorreo">Correo autorizado para publicar</label>
+        <input type="email" id="ventaPreciosCorreo" required autocomplete="username" style="display:block;max-width:100%;margin:6px 0 10px;">
+        <label class="small" for="ventaPreciosClave">Contraseña de la cuenta autorizada</label>
+        <input type="password" id="ventaPreciosClave" required autocomplete="current-password" style="display:block;max-width:100%;margin:6px 0 10px;">
+        <div class="fila">
+          <button type="submit" class="verde">Publicar en todas las sucursales</button>
+          <button type="button" class="gris" id="ventaPreciosCancelar">Cancelar</button>
+        </div>
+      </form>
+    </div>
   </div>
   <div class="panel">
     <h3>📊 Estadísticas</h3>
@@ -594,34 +618,7 @@
       <button class="camara" style="font-size:13px;" onclick="abrirCamara('ventas')">📷 Escanear</button>
     </div>
     <div id="ventaRapidaResultados" style="margin-top:8px;"></div>
-    <p id="ventaPreciosEstadoCaja" class="small" hidden></p>
   </div>
-
-  <details class="panel" id="ventaPreciosAdmin" hidden>
-    <summary style="cursor:pointer;font-weight:bold;">Precios de venta · Todas las sucursales</summary>
-    <p class="small" id="ventaPreciosEstado" aria-live="polite"></p>
-    <label class="small" for="ventaPreciosArchivo">Excel con Clave y Precio U.</label>
-    <input type="file" id="ventaPreciosArchivo" accept=".xlsx,.xls" style="display:block;max-width:100%;margin-top:6px;">
-    <p class="small" id="ventaPreciosMensaje" role="status"></p>
-    <form id="ventaPreciosPublicar" hidden>
-      <p class="small" id="ventaPreciosResumen"></p>
-      <div class="tabla-scroll" style="max-height:260px;margin-bottom:10px;">
-        <table>
-          <thead><tr><th>Clave</th><th>Precio publicado</th><th>Precio del Excel</th></tr></thead>
-          <tbody id="ventaPreciosVistaPrevia"></tbody>
-        </table>
-      </div>
-      <div class="small" id="ventaPreciosOmitidos"></div>
-      <label class="small" for="ventaPreciosCorreo">Correo del administrador autorizado</label>
-      <input type="email" id="ventaPreciosCorreo" required autocomplete="username" style="display:block;max-width:100%;margin:6px 0 10px;">
-      <label class="small" for="ventaPreciosClave">Contraseña de publicación</label>
-      <input type="password" id="ventaPreciosClave" required autocomplete="current-password" style="display:block;max-width:100%;margin:6px 0 10px;">
-      <div class="fila">
-        <button type="submit" class="verde">Publicar en todas las sucursales</button>
-        <button type="button" class="gris" id="ventaPreciosCancelar">Cancelar</button>
-      </div>
-    </form>
-  </details>
 
   <div class="panel">
     <h3>🧾 Ticket actual (<span id="ventaRapidaContador">0</span>)</h3>
@@ -3825,7 +3822,11 @@ function cambiarPestana(t) {
   if (t === 'inventario') { renderInvTopStats(); actualizarUIInventario(); renderInventario(); actualizarSucursalNombreEnVistas(); }
   if (t === 'muebles') { window.sesionesMueble.render(); void window.sesionesMueble.refrescar(); }
   if (t === 'ventas') { ventaRapidaInit(); }
-  if (t === 'baseDatos') { renderManuales(); renderBaseDatosStats(); }
+  if (t === 'baseDatos') {
+    renderManuales();
+    renderBaseDatosStats();
+    if (_esAdminSesion()) window.preciosVenta?.refrescar();
+  }
   guardarEstado();
 }
 
