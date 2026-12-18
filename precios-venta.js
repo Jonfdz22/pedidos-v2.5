@@ -1,0 +1,331 @@
+(() => {
+  'use strict';
+
+  const $ = id => document.getElementById(id);
+  const panel = $('ventaPreciosAdmin');
+  const estadoCaja = $('ventaPreciosEstadoCaja');
+  const archivo = $('ventaPreciosArchivo');
+  const formulario = $('ventaPreciosPublicar');
+  const correo = $('ventaPreciosCorreo');
+  const clave = $('ventaPreciosClave');
+  const botonPublicar = formulario.querySelector('[type=submit]');
+  const cancelar = $('ventaPreciosCancelar');
+  const limiteProductos = 20000;
+  const dinero = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
+  let origen = '';
+  let catalogo = { version: 0, precios: {}, actualizado_en: null };
+  let lista = new Map();
+  let conexion = false;
+  let solicitud;
+  let vistaPrevia;
+  let seleccion = 0;
+  let publicando = false;
+
+  const skuNormalizado = sku => String(sku ?? '').trim().replace(/\s+/g, ' ').toUpperCase();
+  const encabezado = valor => String(valor ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .trim().toUpperCase().replace(/[.:]+/g, '').replace(/\s+/g, ' ');
+
+  function puedePublicar() {
+    return permisoPestana('ventas') && _esAdminSesion();
+  }
+
+  function reiniciarVistaPrevia() {
+    seleccion++;
+    vistaPrevia = null;
+    formulario.reset();
+    formulario.hidden = true;
+    archivo.value = '';
+    $('ventaPreciosMensaje').textContent = '';
+  }
+
+  function actualizarAcceso() {
+    panel.hidden = !puedePublicar();
+    if (panel.hidden) {
+      panel.open = false;
+      reiniciarVistaPrevia();
+    }
+  }
+
+  function mostrarEstado() {
+    const fecha = catalogo.actualizado_en;
+    const fechaTexto = fecha ? new Date(fecha).toLocaleString('es-MX') : '';
+    $('ventaPreciosEstado').textContent = fecha
+      ? `${lista.size.toLocaleString('es-MX')} precios publicados · ${fechaTexto}${conexion ? '' : ' · Sin sincronizar'}`
+      : (conexion ? 'Todavía no hay una lista publicada.' : 'Esperando conexión para consultar la lista.');
+    estadoCaja.hidden = conexion || !fecha;
+    estadoCaja.textContent = fecha ? `Última lista guardada · ${fechaTexto}` : '';
+  }
+
+  function cargarCatalogo(nuevo) {
+    catalogo = nuevo;
+    lista = new Map(Object.entries(nuevo.precios));
+  }
+
+  function revisarOrigen() {
+    const actual = configSupabase.url || '';
+    if (actual === origen) return;
+    origen = actual;
+    conexion = false;
+    cargarCatalogo({ version: 0, precios: {}, actualizado_en: null });
+    reiniciarVistaPrevia();
+    try {
+      const guardado = JSON.parse(localStorage.getItem('relma_precios_venta_' + origen));
+      if (guardado?.version > 0 && guardado.precios) cargarCatalogo(guardado);
+    } catch (_) { /* Se volverá a descargar al conectar. */ }
+    mostrarEstado();
+  }
+
+  function guardarCatalogo(nuevo) {
+    if (nuevo.version < catalogo.version) return;
+    cargarCatalogo(nuevo);
+    try { localStorage.setItem('relma_precios_venta_' + origen, JSON.stringify(nuevo)); } catch (_) {
+      // La lista sigue disponible en memoria.
+    }
+    if (tabActual === 'ventas') ventaRapidaBuscar();
+  }
+
+  async function sincronizar(cliente) {
+    try {
+      const consulta = col => cliente.from('relma_precios_venta').select(col).eq('id', true).single();
+      const { data: cabecera, error } = await consulta('version');
+      if (error || !cabecera) throw error || new Error('Lista no disponible.');
+      if (cliente !== supabaseClient) return false;
+      if (cabecera.version !== catalogo.version) {
+        const { data, error: fallo } = await consulta('version,precios,actualizado_en');
+        if (fallo || !data) throw fallo || new Error('Lista no disponible.');
+        if (cliente !== supabaseClient) return false;
+        guardarCatalogo(data);
+      }
+      conexion = true;
+    } catch (_) {
+      if (cliente !== supabaseClient) return false;
+      conexion = false;
+    }
+    mostrarEstado();
+    return conexion;
+  }
+
+  function refrescar() {
+    revisarOrigen();
+    if (!permisoPestana('ventas') || !supabaseClient || !navigator.onLine) {
+      conexion = false;
+      mostrarEstado();
+      return Promise.resolve(false);
+    }
+    if (solicitud?.cliente === supabaseClient) return solicitud.promesa;
+    const cliente = supabaseClient;
+    const promesa = sincronizar(cliente).finally(() => {
+      if (solicitud?.cliente === cliente) solicitud = null;
+    });
+    solicitud = { cliente, promesa };
+    return promesa;
+  }
+
+  function leerImporte(valor) {
+    if (typeof valor !== 'number') {
+      const texto = String(valor ?? '').trim().replace(/^MXN\s*/i, '').replace(/^\$\s*/, '');
+      if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(texto)) return null;
+      valor = Number(texto.replace(/,/g, ''));
+    }
+    if (!Number.isFinite(valor) || valor <= 0 || valor > 10000000) return null;
+    const centavos = Math.round(valor * 100);
+    return centavos > 0 ? centavos / 100 : null;
+  }
+
+  function ubicarColumnas(filas) {
+    const claves = ['CLAVE', 'SKU', 'REX', 'CODIGO', 'CODIGO DE PRODUCTO'];
+    const precios = ['PRECIO DE VENTA', 'PRECIO VENTA', 'PRECIO UNITARIO', 'PRECIO U', 'PRECIO'];
+    for (let i = 0; i < filas.length; i++) {
+      const fila = filas[i].map(encabezado);
+      const sku = fila.findIndex(valor => claves.includes(valor));
+      const columnasPrecio = precios.map(valor => fila.indexOf(valor));
+      const precio = columnasPrecio.find(indice => indice >= 0);
+      if (sku >= 0 && precio != null) {
+        const descripcion = fila.findIndex(valor => valor === 'DESCRIPCION' || valor === 'PRODUCTO');
+        return { fila: i, sku, precio, descripcion };
+      }
+    }
+    return null;
+  }
+
+  function leerHoja(libro) {
+    for (const nombre of libro.SheetNames) {
+      const hoja = libro.Sheets[nombre];
+      if (!hoja['!ref']) continue;
+      const rango = XLSX.utils.decode_range(hoja['!ref']);
+      if (rango.e.r > 100000 || rango.e.c > 256) continue;
+      const filas = XLSX.utils.sheet_to_json(hoja, { header: 1, defval: '', raw: true, blankrows: true });
+      const columnas = ubicarColumnas(filas);
+      if (!columnas) continue;
+      const esCosto = filas.slice(0, columnas.fila).some(fila => fila.some((valor, i) => {
+        const texto = encabezado(valor);
+        return /^PRECIO(?: DE)? COST[OE]\b/.test(texto)
+          || (texto === 'PRECIO' && /\bCOST[OE]\b/.test(encabezado(fila[i + 1])));
+      }));
+      if (esCosto) throw new Error('El reporte indica precio de costo. Exporta el reporte con Precio de Venta.');
+      return { hoja, filas, columnas, rango };
+    }
+    throw new Error('El Excel debe tener encabezados Clave y Precio U. o Precio de Venta.');
+  }
+
+  function analizarExcel(libro) {
+    const { hoja, filas, columnas, rango } = leerHoja(libro);
+    const precios = new Map();
+    const omitidos = [];
+    const conflictos = new Set();
+    let repetidos = 0;
+    for (let i = columnas.fila + 1; i < filas.length; i++) {
+      const fila = filas[i];
+      const celdaSku = hoja[XLSX.utils.encode_cell({ r: i + rango.s.r, c: columnas.sku + rango.s.c })];
+      const rawSku = fila[columnas.sku];
+      const formatoSku = /^0\d+$/.test(celdaSku?.w ?? '') ? celdaSku.w : rawSku;
+      const sku = skuNormalizado(formatoSku);
+      if (!sku || /^(TOTAL(?: GENERAL)?|SUBTOTAL)$/.test(sku)) continue;
+
+      const precio = leerImporte(fila[columnas.precio]);
+      if (precio === null || sku.length > 100 || /[\x00-\x1f\x7f]/.test(sku)) {
+        omitidos.push(`Fila ${i + rango.s.r + 1} · ${sku.slice(0, 100)}`);
+        continue;
+      }
+      const descripcion = String(fila[columnas.descripcion] ?? '').trim().slice(0, 240);
+      if (precios.has(sku)) {
+        if (precios.get(sku).precio !== precio) conflictos.add(sku);
+        else repetidos++;
+      } else {
+        precios.set(sku, { precio, descripcion });
+      }
+    }
+    if (conflictos.size) throw new Error('Hay claves con precios distintos en el mismo archivo. Revisa: ' + [...conflictos].slice(0, 8).join(', '));
+    if (!precios.size) throw new Error('El archivo no contiene precios de venta válidos mayores que cero.');
+    if (precios.size > limiteProductos) throw new Error('La carga admite hasta 20,000 claves por archivo.');
+    return { precios, omitidos, repetidos };
+  }
+
+  function mostrarVistaPrevia({ precios, omitidos, repetidos }) {
+    const anterior = catalogo.version;
+    const cambios = [...precios].filter(([sku, p]) => {
+      const vigente = lista.get(sku);
+      if (!p.descripcion && vigente?.descripcion) p.descripcion = vigente.descripcion;
+      return vigente?.precio !== p.precio || vigente?.descripcion !== p.descripcion;
+    });
+    const nuevos = cambios.filter(([sku]) => !lista.has(sku)).length;
+    $('ventaPreciosResumen').textContent =
+      `${nuevos} nuevos · ${cambios.length - nuevos} actualizados · ${precios.size - cambios.length} sin cambios · ${omitidos.length} omitidos.`;
+    if (repetidos) $('ventaPreciosResumen').textContent += ` ${repetidos} repetidos con el mismo precio.`;
+    const muestra = $('ventaPreciosVistaPrevia');
+    muestra.replaceChildren();
+    for (const [sku, p] of cambios.slice(0, 20)) {
+      const fila = muestra.insertRow();
+      fila.insertCell().textContent = sku;
+      const vigente = lista.get(sku);
+      fila.insertCell().textContent = vigente ? dinero.format(vigente.precio) : '—';
+      fila.insertCell().textContent = dinero.format(p.precio);
+    }
+    $('ventaPreciosOmitidos').textContent = omitidos.length
+      ? 'Importe vacío, cero o inválido, o clave no válida. ' + omitidos.slice(0, 8).join(' / ')
+      : '';
+    if (!cambios.length) {
+      $('ventaPreciosMensaje').textContent = 'La lista publicada ya contiene estos precios.';
+      return;
+    }
+    if (cambios.length > 20) $('ventaPreciosResumen').textContent += ' Se muestran los primeros 20 cambios.';
+    vistaPrevia = { version: anterior, precios: Object.fromEntries(cambios) };
+    correo.value = usuarios[usuarioLogueado]?.email || '';
+    formulario.hidden = false;
+  }
+
+  async function seleccionarArchivo() {
+    const file = archivo.files[0];
+    reiniciarVistaPrevia();
+    if (!file || !puedePublicar() || publicando) return;
+    revisarOrigen();
+    const turno = seleccion;
+    const mensaje = $('ventaPreciosMensaje');
+    mensaje.textContent = 'Revisando el Excel…';
+    try {
+      if (file.size > 12 * 1024 * 1024) throw new Error('Selecciona un Excel de hasta 12 MB.');
+      const libro = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+      const resultado = analizarExcel(libro);
+      const online = await refrescar();
+      if (turno !== seleccion || !puedePublicar()) return;
+      if (!online) throw new Error('Conéctate para comparar el Excel con la lista publicada y vuelve a seleccionarlo.');
+      mostrarVistaPrevia(resultado);
+      if (vistaPrevia) mensaje.textContent = file.name;
+    } catch (error) {
+      if (turno === seleccion) mensaje.textContent = error.message || 'No se pudo leer el Excel.';
+    }
+  }
+
+  async function publicar(event) {
+    event.preventDefault();
+    if (!puedePublicar() || !vistaPrevia || !supabaseClient || publicando) return;
+    const preview = vistaPrevia;
+    const cliente = supabaseClient;
+    const email = correo.value.trim();
+    const password = clave.value;
+    clave.value = '';
+    if (!email || !password) return;
+    const turno = seleccion;
+    const mensaje = $('ventaPreciosMensaje');
+    publicando = botonPublicar.disabled = cancelar.disabled = archivo.disabled = true;
+    mensaje.textContent = 'Publicando los precios…';
+    let publicador;
+    try {
+      publicador = supabase.createClient(configSupabase.url, configSupabase.key, {
+        auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'relma-publicacion-precios' }
+      });
+      const acceso = await publicador.auth.signInWithPassword({ email, password });
+      if (acceso.error) throw acceso.error;
+      if (turno !== seleccion || cliente !== supabaseClient || !puedePublicar()) return;
+      const { data, error } = await publicador.rpc('relma_publicar_precios_venta', {
+        p_version: preview.version, p_precios: preview.precios
+      });
+      if (error) throw error;
+      if (cliente !== supabaseClient) return;
+      guardarCatalogo({ ...data, precios: { ...catalogo.precios, ...preview.precios } });
+      conexion = true;
+      mostrarEstado();
+      if (turno === seleccion) {
+        reiniciarVistaPrevia();
+        mensaje.textContent = 'Precios publicados en todas las sucursales.';
+      }
+    } catch (error) {
+      if (turno !== seleccion) return;
+      if (error.code === '40001') {
+        reiniciarVistaPrevia();
+        void refrescar();
+        mensaje.textContent = 'La lista se actualizó durante la revisión. Selecciona el Excel de nuevo para comparar.';
+      } else {
+        mensaje.textContent = {
+          invalid_credentials: 'Revisa el correo y la contraseña de publicación.',
+          email_not_confirmed: 'Confirma el correo del administrador antes de publicar.',
+          '42501': 'Esta cuenta de Supabase no tiene permiso para publicar precios.',
+          '22023': 'La carga supera el tamaño permitido o contiene precios inválidos.'
+        }[error.code] || 'No se pudo confirmar la publicación. Revisa la conexión e inténtalo nuevamente.';
+      }
+    } finally {
+      void publicador?.auth.signOut({ scope: 'local' }).catch(() => {});
+      publicando = botonPublicar.disabled = cancelar.disabled = archivo.disabled = false;
+    }
+  }
+
+  archivo.addEventListener('change', seleccionarArchivo);
+  formulario.addEventListener('submit', publicar);
+  cancelar.addEventListener('click', reiniciarVistaPrevia);
+  panel.addEventListener('toggle', () => { if (panel.open) void refrescar(); });
+  window.addEventListener('online', refrescar);
+  window.addEventListener('offline', () => { conexion = false; mostrarEstado(); });
+  function refrescarEnVentas() {
+    if (!document.hidden && tabActual === 'ventas') void refrescar();
+  }
+  document.addEventListener('visibilitychange', refrescarEnVentas);
+  setInterval(refrescarEnVentas, 15000);
+  window.preciosVenta = {
+    actualizarAcceso,
+    refrescar,
+    entradas: () => { revisarOrigen(); return lista.entries(); },
+    obtener: sku => { revisarOrigen(); return lista.get(skuNormalizado(sku)); }
+  };
+  actualizarAcceso();
+  refrescarEnVentas();
+})();
