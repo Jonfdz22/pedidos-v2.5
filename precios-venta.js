@@ -6,6 +6,8 @@
   const archivo = $('ventaPreciosArchivo');
   const mensaje = $('ventaPreciosMensaje');
   const formulario = $('ventaPreciosPublicar');
+  const conflictosUI = $('ventaPreciosConflictos');
+  const opcionesUI = $('ventaPreciosOpciones');
   const alta = $('ventaPreciosAlta');
   const productoManual = $('ventaPreciosProducto');
   const revisarManual = productoManual.querySelector('[type=submit]');
@@ -46,6 +48,8 @@
     $('ventaPreciosResumen').textContent = '';
     $('ventaPreciosOmitidos').textContent = '';
     $('ventaPreciosVistaPrevia').replaceChildren();
+    conflictosUI.hidden = true;
+    opcionesUI.replaceChildren();
     mostrarMensaje('');
   }
 
@@ -180,9 +184,8 @@
 
   function analizarExcel(libro) {
     const { hoja, filas, columnas, rango } = leerHoja(libro);
-    const precios = new Map();
+    const porSku = new Map();
     const omitidos = [];
-    const conflictos = new Set();
     let repetidos = 0;
     for (let i = columnas.fila + 1; i < filas.length; i++) {
       const fila = filas[i];
@@ -198,51 +201,99 @@
         continue;
       }
       const descripcion = String(fila[columnas.descripcion] ?? '').trim().slice(0, 240);
-      if (precios.has(sku)) {
-        if (precios.get(sku).precio !== precio) conflictos.add(sku);
-        else repetidos++;
+      if (!porSku.has(sku)) porSku.set(sku, new Map());
+      const opciones = porSku.get(sku);
+      const candidato = opciones.get(precio);
+      const numeroFila = i + rango.s.r + 1;
+      if (candidato) {
+        if (!candidato.descripcion) candidato.descripcion = descripcion;
+        candidato.filas.push(numeroFila);
+        repetidos++;
       } else {
-        precios.set(sku, { precio, descripcion });
+        opciones.set(precio, { precio, descripcion, filas: [numeroFila] });
       }
     }
-    if (conflictos.size) throw new Error('Hay claves con precios distintos en el mismo archivo. Revisa: ' + [...conflictos].slice(0, 8).join(', '));
-    if (!precios.size) throw new Error('El archivo no contiene precios de venta válidos mayores que cero.');
-    if (precios.size > limiteProductos) throw new Error('La carga admite hasta 20,000 claves por archivo.');
-    return { precios, omitidos, repetidos };
+    if (!porSku.size) throw new Error('El archivo no contiene precios de venta válidos mayores que cero.');
+    if (porSku.size > limiteProductos) throw new Error('La carga admite hasta 20,000 claves por archivo.');
+    const precios = new Map();
+    const conflictos = new Map();
+    for (const [sku, opciones] of porSku) {
+      if (opciones.size === 1) precios.set(sku, opciones.values().next().value);
+      else conflictos.set(sku, [...opciones.values()]);
+    }
+    return { precios, conflictos, omitidos, repetidos };
   }
 
-  function mostrarVistaPrevia({ precios, omitidos, repetidos }) {
-    const anterior = catalogo.version;
-    const cambios = [...precios].filter(([sku, p]) => {
-      const vigente = lista.get(sku);
-      if (!p.descripcion && vigente?.descripcion) p.descripcion = vigente.descripcion;
-      return vigente?.precio !== p.precio || vigente?.descripcion !== p.descripcion;
-    });
-    const nuevos = cambios.filter(([sku]) => !lista.has(sku)).length;
+  function mostrarConflictos(carga) {
+    conflictosUI.hidden = !carga.conflictos.size;
+    const filas = document.createDocumentFragment();
+    for (const [sku, alternativas] of carga.conflictos) {
+      const fila = document.createElement('tr');
+      const vigente = carga.vigentes.get(sku);
+      fila.insertCell().textContent = sku;
+      fila.insertCell().textContent = vigente ? dinero.format(vigente.precio) : '—';
+      const selector = document.createElement('select');
+      selector.setAttribute('aria-label', 'Precio para ' + sku);
+      selector.style.maxWidth = '100%';
+      selector.add(new Option('Elige una opción', ''));
+      selector.add(new Option('Dejar pendiente', 'omitir'));
+      alternativas.forEach(({ precio, filas: numeros }, indice) => {
+        const referencia = numeros.slice(0, 5).join(', ');
+        const mas = numeros.length > 5 ? ` y ${numeros.length - 5} más` : '';
+        selector.add(new Option(`${dinero.format(precio)} · ${numeros.length === 1 ? 'fila' : 'filas'} ${referencia}${mas}`, indice));
+      });
+      selector.addEventListener('change', () => {
+        if (vistaPrevia !== carga || publicando) return;
+        const eleccion = selector.value;
+        if (eleccion === '') carga.elecciones.delete(sku);
+        else carga.elecciones.set(sku, eleccion === 'omitir' ? null : alternativas[Number(eleccion)]);
+        mostrarVistaPrevia();
+      });
+      fila.insertCell().append(selector);
+      filas.append(fila);
+    }
+    opcionesUI.replaceChildren(filas);
+  }
+
+  function mostrarVistaPrevia() {
+    const { precios, omitidos, repetidos, conflictos, elecciones, vigentes } = vistaPrevia;
+    const propuestos = new Map(precios);
+    let pendientes = 0;
+    for (const [sku, elegido] of elecciones) {
+      if (elegido) propuestos.set(sku, elegido);
+      else pendientes++;
+    }
+    const cambios = new Map();
+    let nuevos = 0;
+    for (const [sku, p] of propuestos) {
+      const vigente = vigentes.get(sku);
+      const descripcion = p.descripcion || vigente?.descripcion || '';
+      if (!vigente) nuevos++;
+      if (vigente?.precio !== p.precio || vigente?.descripcion !== descripcion) cambios.set(sku, { precio: p.precio, descripcion });
+    }
+    vistaPrevia.cambios = cambios;
+    const porRevisar = conflictos.size - elecciones.size;
+    botonPublicar.disabled = publicando || porRevisar > 0 || !cambios.size;
     $('ventaPreciosResumen').textContent =
-      `${nuevos} nuevos · ${cambios.length - nuevos} actualizados · ${precios.size - cambios.length} sin cambios · ${omitidos.length} omitidos.`;
+      `${nuevos} nuevos · ${cambios.size - nuevos} actualizados · ${propuestos.size - cambios.size} sin cambios · ${omitidos.length} omitidos.`;
     if (repetidos) $('ventaPreciosResumen').textContent += ` ${repetidos} repetidos con el mismo precio.`;
+    if (porRevisar) $('ventaPreciosResumen').textContent += ` ${porRevisar} por revisar.`;
+    if (pendientes) $('ventaPreciosResumen').textContent += ` ${pendientes} dejados pendientes.`;
     const muestra = $('ventaPreciosVistaPrevia');
     muestra.replaceChildren();
-    for (const [sku, p] of cambios.slice(0, 20)) {
+    for (const [sku, p] of [...cambios].slice(0, 20)) {
       const fila = muestra.insertRow();
       fila.insertCell().textContent = sku;
       fila.insertCell().textContent = p.descripcion || '—';
-      const vigente = lista.get(sku);
+      const vigente = vigentes.get(sku);
       fila.insertCell().textContent = vigente ? dinero.format(vigente.precio) : '—';
       fila.insertCell().textContent = dinero.format(p.precio);
     }
     $('ventaPreciosOmitidos').textContent = omitidos.length
       ? 'Importe vacío, cero o inválido, o clave no válida. ' + omitidos.slice(0, 8).join(' / ')
       : '';
-    if (!cambios.length) {
-      mostrarMensaje('La lista publicada ya contiene estos precios.');
-      return;
-    }
-    if (cambios.length > 20) $('ventaPreciosResumen').textContent += ' Se muestran los primeros 20 cambios.';
-    vistaPrevia = { version: anterior, precios: Object.fromEntries(cambios) };
-    correo.value = usuarios[usuarioLogueado]?.email || '';
-    formulario.hidden = false;
+    if (!cambios.size && !porRevisar) $('ventaPreciosResumen').textContent += ' No hay cambios para publicar.';
+    if (cambios.size > 20) $('ventaPreciosResumen').textContent += ' Se muestran los primeros 20 cambios.';
   }
 
   async function revisarCarga(titulo, procesar) {
@@ -257,8 +308,12 @@
       if (!online) throw new Error('Conéctate para consultar la lista publicada y vuelve a revisar el cambio.');
       const resultado = await procesar();
       if (turno !== seleccion || !puedeAdministrar()) return;
-      mostrarVistaPrevia(resultado);
-      if (vistaPrevia) mostrarMensaje(titulo);
+      vistaPrevia = { conflictos: new Map(), ...resultado, version: catalogo.version, vigentes: lista, elecciones: new Map() };
+      mostrarConflictos(vistaPrevia);
+      mostrarVistaPrevia();
+      correo.value = usuarios[usuarioLogueado]?.email || '';
+      formulario.hidden = false;
+      mostrarMensaje(titulo);
     } catch (error) {
       if (turno === seleccion) mostrarMensaje(error.message || 'No se pudo preparar la publicación.');
     }
@@ -292,8 +347,9 @@
 
   async function publicar(event) {
     event.preventDefault();
-    if (!puedeAdministrar() || !vistaPrevia || !supabaseClient || publicando) return;
+    if (!puedeAdministrar() || !vistaPrevia || !supabaseClient || publicando || botonPublicar.disabled) return;
     const preview = vistaPrevia;
+    const cambios = Object.fromEntries(preview.cambios);
     const cliente = supabaseClient;
     const email = correo.value.trim();
     const password = clave.value;
@@ -302,6 +358,7 @@
     const turno = seleccion;
     publicando = botonPublicar.disabled = cancelar.disabled = archivo.disabled = true;
     revisarManual.disabled = true;
+    conflictosUI.disabled = true;
     mostrarMensaje('Publicando los precios…');
     let publicador;
     try {
@@ -312,11 +369,11 @@
       if (acceso.error) throw acceso.error;
       if (turno !== seleccion || cliente !== supabaseClient || !puedeAdministrar()) return;
       const { data, error } = await publicador.rpc('relma_publicar_precios_venta', {
-        p_version: preview.version, p_precios: preview.precios
+        p_version: preview.version, p_precios: cambios
       });
       if (error) throw error;
       if (cliente !== supabaseClient) return;
-      guardarCatalogo({ ...data, precios: { ...catalogo.precios, ...preview.precios } });
+      guardarCatalogo({ ...data, precios: { ...catalogo.precios, ...cambios } });
       conexion = true;
       mostrarEstado();
       if (turno === seleccion) {
@@ -341,8 +398,10 @@
       }
     } finally {
       void publicador?.auth.signOut({ scope: 'local' }).catch(() => {});
-      publicando = botonPublicar.disabled = cancelar.disabled = archivo.disabled = false;
+      publicando = cancelar.disabled = archivo.disabled = false;
       revisarManual.disabled = false;
+      conflictosUI.disabled = false;
+      if (vistaPrevia) mostrarVistaPrevia();
     }
   }
 
