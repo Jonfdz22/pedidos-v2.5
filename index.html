@@ -594,7 +594,34 @@
       <button class="camara" style="font-size:13px;" onclick="abrirCamara('ventas')">📷 Escanear</button>
     </div>
     <div id="ventaRapidaResultados" style="margin-top:8px;"></div>
+    <p id="ventaPreciosEstadoCaja" class="small" hidden></p>
   </div>
+
+  <details class="panel" id="ventaPreciosAdmin" hidden>
+    <summary style="cursor:pointer;font-weight:bold;">Precios de venta · Todas las sucursales</summary>
+    <p class="small" id="ventaPreciosEstado" aria-live="polite"></p>
+    <label class="small" for="ventaPreciosArchivo">Excel con Clave y Precio U.</label>
+    <input type="file" id="ventaPreciosArchivo" accept=".xlsx,.xls" style="display:block;max-width:100%;margin-top:6px;">
+    <p class="small" id="ventaPreciosMensaje" role="status"></p>
+    <form id="ventaPreciosPublicar" hidden>
+      <p class="small" id="ventaPreciosResumen"></p>
+      <div class="tabla-scroll" style="max-height:260px;margin-bottom:10px;">
+        <table>
+          <thead><tr><th>Clave</th><th>Precio publicado</th><th>Precio del Excel</th></tr></thead>
+          <tbody id="ventaPreciosVistaPrevia"></tbody>
+        </table>
+      </div>
+      <div class="small" id="ventaPreciosOmitidos"></div>
+      <label class="small" for="ventaPreciosCorreo">Correo del administrador autorizado</label>
+      <input type="email" id="ventaPreciosCorreo" required autocomplete="username" style="display:block;max-width:100%;margin:6px 0 10px;">
+      <label class="small" for="ventaPreciosClave">Contraseña de publicación</label>
+      <input type="password" id="ventaPreciosClave" required autocomplete="current-password" style="display:block;max-width:100%;margin:6px 0 10px;">
+      <div class="fila">
+        <button type="submit" class="verde">Publicar en todas las sucursales</button>
+        <button type="button" class="gris" id="ventaPreciosCancelar">Cancelar</button>
+      </div>
+    </form>
+  </details>
 
   <div class="panel">
     <h3>🧾 Ticket actual (<span id="ventaRapidaContador">0</span>)</h3>
@@ -3427,6 +3454,7 @@ function cerrarSesion() {
     window.sesionesMueble?.reiniciar();
     borrarSesion();
     usuarioLogueado = null;
+    window.preciosVenta?.actualizarAcceso();
     document.querySelectorAll('.modal-bg').forEach(m => m.classList.remove('activo'));
     document.querySelectorAll('.dropdown-menu').forEach(m => m.classList.remove('activo'));
     document.getElementById('app').style.display = 'none';
@@ -3465,6 +3493,7 @@ function cambiarDeCuenta() {
     window.sesionesMueble?.reiniciar();
     borrarSesion();
     usuarioLogueado = null;
+    window.preciosVenta?.actualizarAcceso();
     document.querySelectorAll('.modal-bg').forEach(m => m.classList.remove('activo'));
     document.getElementById('app').style.display = 'none';
     document.getElementById('loginBg').style.display = 'flex';
@@ -3518,6 +3547,7 @@ function cambiarSucursal(id) {
   renderBaseDatosStats();
   actualizarSucursalNombreEnVistas();
   actualizarInfoSnapshot();
+  if (tabActual === 'ventas') { ventaRapidaInit(); ventaRapidaBuscar(); }
   toast(`🏢 Cambiado a: ${getSucursalActual().nombre}`);
 }
 function abrirMenuUsuario() {
@@ -3767,6 +3797,7 @@ function aplicarVisibilidadAdmin() {
   if (pE) pE.style.display = esAdmin ? 'block' : 'none';
   if (pS) pS.style.display = esAdmin ? 'block' : 'none';
   if (pR) pR.style.display = esAdmin ? 'block' : 'none';
+  window.preciosVenta?.actualizarAcceso();
 }
 function cambiarPestana(t) {
   if (t !== null && !pestanaDisponible(t)) {
@@ -4244,6 +4275,7 @@ function ventaRapidaInit() {
   setText('ventasSucursalNombre', getSucursalActual()?.nombre || '');
   ventaRapidaCargar();
   ventaRapidaRender();
+  window.preciosVenta?.refrescar();
 }
 
 function ventaRapidaBuscar() {
@@ -4256,15 +4288,22 @@ function ventaRapidaBuscar() {
   inventarioBase.forEach(p => todos.set(p.sku.toUpperCase(), { sku: p.sku, descripcion: p.descripcion || '', precio: p.precio || 0, um: detectarUM(p.sku), fuente: 'Sistema' }));
   productos.forEach(p => { const k = p.sku.toUpperCase(); if (!todos.has(k)) todos.set(k, { ...p, fuente: 'PDF' }); });
   productosManuales.forEach(p => { const k = p.sku.toUpperCase(); if (!todos.has(k)) todos.set(k, { ...p, fuente: 'Manual' }); });
+  for (const [sku, publicado] of window.preciosVenta?.entradas() ?? []) {
+    const anterior = todos.get(sku);
+    todos.set(sku, { sku, descripcion: anterior?.descripcion || publicado.descripcion, precio: publicado.precio });
+  }
   const arr = Array.from(todos.values());
   const filtrados = arr.filter(p => p.sku.toLowerCase().includes(q) || (p.descripcion || '').toLowerCase().includes(q)).slice(0, 20);
   if (!filtrados.length) { cont.innerHTML = '<p class="small">Sin resultados.</p>'; return; }
   cont.innerHTML = '<table><thead><tr><th>SKU</th><th>Descripción</th><th>Precio</th><th></th></tr></thead><tbody>' +
-    filtrados.map(p => `<tr class="resultado" onclick="ventaRapidaAgregar('${p.sku.replace(/'/g, "\\'")}')">
+    filtrados.map(p => `<tr class="resultado" data-sku="${esc(p.sku)}">
       <td style="font-family:monospace; font-size:12px;">${esc(p.sku)}</td>
       <td class="small">${esc(p.descripcion || '')}</td>
       <td style="text-align:right;">$${(p.precio||0).toFixed(2)}</td>
       <td style="text-align:center;">→</td></tr>`).join('') + '</tbody></table>';
+  cont.querySelectorAll('[data-sku]').forEach(fila => {
+    fila.onclick = () => ventaRapidaAgregar(fila.dataset.sku);
+  });
 }
 
 function ventaRapidaTecla(e) {
@@ -4293,9 +4332,17 @@ function buscarPreciosDeSku(sku) {
 }
 
 function ventaRapidaAgregar(sku) {
+  if (!permisoPestana('ventas')) return;
   const precios = buscarPreciosDeSku(sku);
   const promo = precios.promo;
-  const otro = precios.sistema || precios.manual;
+  const base = precios.sistema || precios.manual || promo;
+  const publicado = window.preciosVenta?.obtener(sku);
+  const otro = publicado ? {
+    sku: String(sku).trim().toUpperCase(),
+    descripcion: base?.descripcion || publicado.descripcion || String(sku),
+    um: base?.um || detectarUM(sku),
+    precio: publicado.precio
+  } : precios.sistema || precios.manual;
 
   // Si hay PROMO y hay otro precio distinto → preguntar
   if (promo && otro && Math.abs(promo.precio - otro.precio) > 0.01) {
@@ -4314,9 +4361,9 @@ function ventaRapidaAgregar(sku) {
   }
 
   // Solo hay un precio → agregar directo
-  const p = promo || otro;
+  const p = publicado ? otro : promo || otro;
   if (!p) { feedbackError(); toast('❌ No encontrado: ' + sku, 'error'); return; }
-  _ventaRapidaAgregarProducto(p, !!promo);
+  _ventaRapidaAgregarProducto(p, p === promo);
 }
 
 function _ventaRapidaAgregarProducto(p, esPromo) {
@@ -7764,5 +7811,6 @@ window.addEventListener('pagehide', () => {
   #modalMuebleGestion .modal, #modalMuebleProducto .modal { max-height:90dvh; overflow:auto }
 </style>
 <script defer src="sesiones-muebles.js"></script>
+<script defer src="precios-venta.js"></script>
 </body>
 </html>

@@ -1,10 +1,11 @@
-const C = 'fc-relma-v25-icono-instalacion';
+const C = 'fc-relma-v26-precios-venta-globales';
 
 // Recursos que SIEMPRE se cachean al instalar
 const PRECACHE = [
   './',
   './index.html',
   './sesiones-muebles.js',
+  './precios-venta.js',
   './manifest.json',
   './icons/fc-relma-180.png',
   './icons/fc-relma-192.png',
