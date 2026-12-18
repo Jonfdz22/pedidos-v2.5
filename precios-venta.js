@@ -6,6 +6,9 @@
   const archivo = $('ventaPreciosArchivo');
   const mensaje = $('ventaPreciosMensaje');
   const formulario = $('ventaPreciosPublicar');
+  const alta = $('ventaPreciosAlta');
+  const productoManual = $('ventaPreciosProducto');
+  const revisarManual = productoManual.querySelector('[type=submit]');
   const correo = $('ventaPreciosCorreo');
   const clave = $('ventaPreciosClave');
   const botonPublicar = formulario.querySelector('[type=submit]');
@@ -48,7 +51,11 @@
 
   function actualizarAcceso() {
     panel.hidden = !puedeAdministrar();
-    if (panel.hidden) reiniciarVistaPrevia();
+    if (panel.hidden) {
+      reiniciarVistaPrevia();
+      productoManual.reset();
+      alta.open = false;
+    }
   }
 
   function mostrarEstado() {
@@ -238,25 +245,49 @@
     formulario.hidden = false;
   }
 
-  async function seleccionarArchivo() {
-    const file = archivo.files[0];
-    reiniciarVistaPrevia();
-    if (!file || !puedeAdministrar() || publicando) return;
+  async function revisarCarga(titulo, procesar) {
+    if (!puedeAdministrar() || publicando) return;
     revisarOrigen();
+    reiniciarVistaPrevia();
     const turno = seleccion;
-    mostrarMensaje('Revisando el Excel…');
+    mostrarMensaje('Consultando la lista publicada…');
     try {
-      if (file.size > 12 * 1024 * 1024) throw new Error('Selecciona un Excel de hasta 12 MB.');
-      const libro = XLSX.read(await file.arrayBuffer(), { type: 'array' });
-      const resultado = analizarExcel(libro);
       const online = await refrescar();
       if (turno !== seleccion || !puedeAdministrar()) return;
-      if (!online) throw new Error('Conéctate para comparar el Excel con la lista publicada y vuelve a seleccionarlo.');
+      if (!online) throw new Error('Conéctate para consultar la lista publicada y vuelve a revisar el cambio.');
+      const resultado = await procesar();
+      if (turno !== seleccion || !puedeAdministrar()) return;
       mostrarVistaPrevia(resultado);
-      if (vistaPrevia) mostrarMensaje(file.name);
+      if (vistaPrevia) mostrarMensaje(titulo);
     } catch (error) {
-      if (turno === seleccion) mostrarMensaje(error.message || 'No se pudo leer el Excel.');
+      if (turno === seleccion) mostrarMensaje(error.message || 'No se pudo preparar la publicación.');
     }
+  }
+
+  function seleccionarArchivo() {
+    const file = archivo.files[0];
+    if (!file) return;
+    void revisarCarga(file.name, async () => {
+      if (file.size > 12 * 1024 * 1024) throw new Error('Selecciona un Excel de hasta 12 MB.');
+      const libro = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+      return analizarExcel(libro);
+    });
+  }
+
+  function revisarProducto(event) {
+    event.preventDefault();
+    const sku = skuNormalizado($('ventaPreciosSku').value);
+    const descripcionEscrita = $('ventaPreciosDescripcion').value.trim();
+    const precio = leerImporte($('ventaPreciosImporte').valueAsNumber);
+    void revisarCarga('Precio de venta · ' + sku, () => {
+      if (!sku || sku.length > 100 || /[\x00-\x1f\x7f]/.test(sku) || /^(TOTAL(?: GENERAL)?|SUBTOTAL)$/.test(sku)) {
+        throw new Error('Escribe una clave de producto válida.');
+      }
+      if (precio === null) throw new Error('Escribe un precio de venta mayor que cero.');
+      const descripcion = descripcionEscrita || lista.get(sku)?.descripcion || buscarProductoPorSku(sku)?.descripcion;
+      if (!descripcion) throw new Error('Captura la descripción del producto para darlo de alta.');
+      return { precios: new Map([[sku, { precio, descripcion: descripcion.slice(0, 240) }]]), omitidos: [], repetidos: 0 };
+    });
   }
 
   async function publicar(event) {
@@ -270,6 +301,7 @@
     if (!email || !password) return;
     const turno = seleccion;
     publicando = botonPublicar.disabled = cancelar.disabled = archivo.disabled = true;
+    revisarManual.disabled = true;
     mostrarMensaje('Publicando los precios…');
     let publicador;
     try {
@@ -289,6 +321,8 @@
       mostrarEstado();
       if (turno === seleccion) {
         reiniciarVistaPrevia();
+        productoManual.reset();
+        alta.open = false;
         mostrarMensaje('Precios publicados en todas las sucursales.');
       }
     } catch (error) {
@@ -308,10 +342,12 @@
     } finally {
       void publicador?.auth.signOut({ scope: 'local' }).catch(() => {});
       publicando = botonPublicar.disabled = cancelar.disabled = archivo.disabled = false;
+      revisarManual.disabled = false;
     }
   }
 
   archivo.addEventListener('change', seleccionarArchivo);
+  productoManual.addEventListener('submit', revisarProducto);
   formulario.addEventListener('submit', publicar);
   cancelar.addEventListener('click', reiniciarVistaPrevia);
   window.addEventListener('online', refrescar);

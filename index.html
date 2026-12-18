@@ -572,12 +572,24 @@
       <label class="small" for="ventaPreciosArchivo" style="display:block;">📊 Excel de precios de venta · Todas las sucursales</label>
       <input type="file" id="ventaPreciosArchivo" accept=".xlsx,.xls">
       <div id="ventaPreciosEstado" class="small" style="margin-top:4px;" aria-live="polite"></div>
+      <details id="ventaPreciosAlta" style="margin-top:10px;">
+        <summary style="cursor:pointer;font-weight:bold;">Dar de alta un producto o asignar precio</summary>
+        <form id="ventaPreciosProducto" style="margin-top:10px;">
+          <label class="small" for="ventaPreciosSku">Clave o SKU</label>
+          <input id="ventaPreciosSku" type="text" maxlength="100" required style="display:block;margin-bottom:8px;">
+          <label class="small" for="ventaPreciosDescripcion">Descripción</label>
+          <input id="ventaPreciosDescripcion" type="text" maxlength="240" style="display:block;margin-bottom:8px;">
+          <label class="small" for="ventaPreciosImporte">Precio de venta</label>
+          <input id="ventaPreciosImporte" type="number" min="0.01" max="10000000" step="0.01" required style="display:block;margin-bottom:8px;">
+          <button type="submit" class="gris">Revisar precio</button>
+        </form>
+      </details>
       <p id="ventaPreciosMensaje" class="small" role="status" hidden></p>
       <form id="ventaPreciosPublicar" hidden>
         <p class="small" id="ventaPreciosResumen"></p>
         <div class="tabla-scroll" style="max-height:260px;margin-bottom:10px;">
           <table>
-            <thead><tr><th>Clave</th><th>Descripción</th><th>Precio publicado</th><th>Precio del Excel</th></tr></thead>
+            <thead><tr><th>Clave</th><th>Descripción</th><th>Precio publicado</th><th>Precio propuesto</th></tr></thead>
             <tbody id="ventaPreciosVistaPrevia"></tbody>
           </table>
         </div>
