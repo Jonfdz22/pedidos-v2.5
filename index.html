@@ -586,7 +586,17 @@
       </details>
       <p id="ventaPreciosMensaje" class="small" role="status" hidden></p>
       <form id="ventaPreciosPublicar" hidden>
-        <p class="small" id="ventaPreciosResumen"></p>
+        <fieldset id="ventaPreciosConflictos" hidden style="border:1px solid var(--fc-line,#ccc);border-radius:8px;margin:0 0 10px;min-width:0;">
+          <legend>Claves con precios distintos</legend>
+          <p class="small">Elige un precio o deja la clave pendiente. Si ya tiene un precio publicado, se conserva.</p>
+          <div class="tabla-scroll" style="max-height:260px;">
+            <table>
+              <thead><tr><th>Clave</th><th>Precio publicado</th><th>Precio del Excel</th></tr></thead>
+              <tbody id="ventaPreciosOpciones"></tbody>
+            </table>
+          </div>
+        </fieldset>
+        <p class="small" id="ventaPreciosResumen" aria-live="polite"></p>
         <div class="tabla-scroll" style="max-height:260px;margin-bottom:10px;">
           <table>
             <thead><tr><th>Clave</th><th>Descripción</th><th>Precio publicado</th><th>Precio propuesto</th></tr></thead>
