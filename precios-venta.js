@@ -12,7 +12,9 @@
   const productoManual = $('ventaPreciosProducto');
   const revisarManual = productoManual.querySelector('[type=submit]');
   const correo = $('ventaPreciosCorreo');
-  const clave = $('ventaPreciosClave');
+  const enviarEnlace = $('ventaPreciosEnviarEnlace');
+  const verificacion = $('ventaPreciosVerificacion');
+  const enlace = $('ventaPreciosEnlace');
   const botonPublicar = formulario.querySelector('[type=submit]');
   const cancelar = $('ventaPreciosCancelar');
   const limiteProductos = 20000;
@@ -25,6 +27,9 @@
   let vistaPrevia;
   let seleccion = 0;
   let publicando = false;
+  let enviandoEnlace = false;
+  let correoSolicitado = '';
+  let clientePublicacion;
 
   const skuNormalizado = sku => String(sku ?? '').trim().replace(/\s+/g, ' ').toUpperCase();
   const encabezado = valor => String(valor ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
@@ -43,6 +48,8 @@
     seleccion++;
     vistaPrevia = null;
     formulario.reset();
+    correoSolicitado = '';
+    verificacion.hidden = true;
     formulario.hidden = true;
     archivo.value = '';
     $('ventaPreciosResumen').textContent = '';
@@ -273,7 +280,7 @@
     }
     vistaPrevia.cambios = cambios;
     const porRevisar = conflictos.size - elecciones.size;
-    botonPublicar.disabled = publicando || porRevisar > 0 || !cambios.size;
+    actualizarAccionesPublicacion();
     $('ventaPreciosResumen').textContent =
       `${nuevos} nuevos · ${cambios.size - nuevos} actualizados · ${propuestos.size - cambios.size} sin cambios · ${omitidos.length} omitidos.`;
     if (repetidos) $('ventaPreciosResumen').textContent += ` ${repetidos} repetidos con el mismo precio.`;
@@ -310,8 +317,8 @@
       if (turno !== seleccion || !puedeAdministrar()) return;
       vistaPrevia = { conflictos: new Map(), ...resultado, version: catalogo.version, vigentes: lista, elecciones: new Map() };
       mostrarConflictos(vistaPrevia);
-      mostrarVistaPrevia();
       correo.value = usuarios[usuarioLogueado]?.email || '';
+      mostrarVistaPrevia();
       formulario.hidden = false;
       mostrarMensaje(titulo);
     } catch (error) {
@@ -345,29 +352,97 @@
     });
   }
 
+  function actualizarAccionesPublicacion() {
+    const listo = Boolean(vistaPrevia?.cambios?.size && vistaPrevia.conflictos.size === vistaPrevia.elecciones.size);
+    const verificacionPendiente = Boolean(correoSolicitado && correoSolicitado === correo.value.trim().toLowerCase());
+    enviarEnlace.disabled = !listo || enviandoEnlace || publicando;
+    botonPublicar.disabled = enviarEnlace.disabled || !verificacionPendiente || !enlace.value.trim();
+    verificacion.hidden = !verificacionPendiente;
+  }
+
+  function obtenerClientePublicacion() {
+    if (clientePublicacion?.referencia !== supabaseClient) {
+      clientePublicacion = {
+        referencia: supabaseClient,
+        cliente: supabase.createClient(configSupabase.url, configSupabase.key, {
+          auth: { flowType: 'implicit', persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'relma-publicacion-precios' }
+        })
+      };
+    }
+    return clientePublicacion.cliente;
+  }
+
+  async function solicitarEnlace() {
+    if (!puedeAdministrar() || !supabaseClient || enviarEnlace.disabled || !correo.reportValidity()) return;
+    const email = correo.value.trim().toLowerCase();
+    const turno = seleccion;
+    enviandoEnlace = true;
+    actualizarAccionesPublicacion();
+    mostrarMensaje('Solicitando la verificación…');
+    try {
+      const { error } = await obtenerClientePublicacion().auth.signInWithOtp({ email, options: { shouldCreateUser: false } });
+      if (error) throw error;
+      if (turno !== seleccion || !puedeAdministrar() || correo.value.trim().toLowerCase() !== email) return;
+      correoSolicitado = email;
+      enlace.value = '';
+      mostrarMensaje('Revisa tu correo y pega aquí el enlace o código para confirmar la publicación.');
+    } catch (error) {
+      if (turno !== seleccion) return;
+      mostrarMensaje({
+        otp_disabled: 'Esta cuenta no tiene habilitado el acceso por correo.',
+        over_email_send_rate_limit: 'Espera un minuto antes de solicitar otra verificación y revisa tu correo.',
+        email_address_not_authorized: 'Supabase no pudo enviar la verificación a ese correo. Revisa que sea el correo autorizado.'
+      }[error.code] || 'No se pudo enviar la verificación. Comprueba el correo autorizado y la conexión.');
+    } finally {
+      enviandoEnlace = false;
+      actualizarAccionesPublicacion();
+    }
+  }
+
+  function datosDeVerificacion(valor, email) {
+    if (/^\d{6,10}$/.test(valor)) return { email, token: valor, type: 'email' };
+    try {
+      const url = new URL(valor);
+      const auth = new URL(configSupabase.url);
+      const token = url.searchParams.get('token');
+      if (url.protocol === 'https:' && url.origin === auth.origin && url.pathname === '/auth/v1/verify'
+        && url.searchParams.get('type') === 'magiclink' && /^[a-f0-9]{56,64}$/i.test(token || '')) {
+        return { token_hash: token, type: 'email' };
+      }
+    } catch (_) { /* El valor no es un enlace de verificación. */ }
+    return null;
+  }
+
   async function publicar(event) {
     event.preventDefault();
     if (!puedeAdministrar() || !vistaPrevia || !supabaseClient || publicando || botonPublicar.disabled) return;
     const preview = vistaPrevia;
     const cambios = Object.fromEntries(preview.cambios);
     const cliente = supabaseClient;
-    const email = correo.value.trim();
-    const password = clave.value;
-    clave.value = '';
-    if (!email || !password) return;
+    const email = correoSolicitado;
+    const datos = datosDeVerificacion(enlace.value.trim(), email);
+    if (!datos) {
+      mostrarMensaje('Pega la dirección completa del enlace sin abrirlo, o escribe el código del correo.');
+      return;
+    }
+    enlace.value = '';
     const turno = seleccion;
-    publicando = botonPublicar.disabled = cancelar.disabled = archivo.disabled = true;
+    publicando = cancelar.disabled = archivo.disabled = correo.disabled = enlace.disabled = true;
     revisarManual.disabled = true;
     conflictosUI.disabled = true;
-    mostrarMensaje('Publicando los precios…');
+    actualizarAccionesPublicacion();
+    mostrarMensaje('Verificando el correo…');
     let publicador;
     try {
-      publicador = supabase.createClient(configSupabase.url, configSupabase.key, {
-        auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'relma-publicacion-precios' }
-      });
-      const acceso = await publicador.auth.signInWithPassword({ email, password });
+      publicador = obtenerClientePublicacion();
+      const acceso = await publicador.auth.verifyOtp(datos);
       if (acceso.error) throw acceso.error;
       if (turno !== seleccion || cliente !== supabaseClient || !puedeAdministrar()) return;
+      if (acceso.data?.user?.email?.toLowerCase() !== email) {
+        mostrarMensaje('La verificación pertenece a otro correo. Usa el mensaje recibido en el correo autorizado.');
+        return;
+      }
+      mostrarMensaje('Publicando los precios…');
       const { data, error } = await publicador.rpc('relma_publicar_precios_venta', {
         p_version: preview.version, p_precios: cambios
       });
@@ -390,18 +465,17 @@
         mostrarMensaje('La lista se actualizó durante la revisión. Selecciona el Excel de nuevo para comparar.');
       } else {
         mostrarMensaje({
-          invalid_credentials: 'Revisa el correo y la contraseña de la cuenta autorizada en Supabase.',
-          email_not_confirmed: 'Confirma el correo del administrador antes de publicar.',
+          otp_expired: 'El enlace o código venció o ya se usó. Solicita otra verificación por correo.',
           '42501': 'Esta cuenta de Supabase todavía no está autorizada para publicar precios.',
           '22023': 'La carga supera el tamaño permitido o contiene precios inválidos.'
         }[error.code] || 'No se pudo confirmar la publicación. Revisa la conexión e inténtalo nuevamente.');
       }
     } finally {
-      void publicador?.auth.signOut({ scope: 'local' }).catch(() => {});
-      publicando = cancelar.disabled = archivo.disabled = false;
+      await publicador?.auth.signOut({ scope: 'local' }).catch(() => {});
+      publicando = cancelar.disabled = archivo.disabled = correo.disabled = enlace.disabled = false;
       revisarManual.disabled = false;
       conflictosUI.disabled = false;
-      if (vistaPrevia) mostrarVistaPrevia();
+      actualizarAccionesPublicacion();
     }
   }
 
@@ -409,6 +483,13 @@
   productoManual.addEventListener('submit', revisarProducto);
   formulario.addEventListener('submit', publicar);
   cancelar.addEventListener('click', reiniciarVistaPrevia);
+  enviarEnlace.addEventListener('click', solicitarEnlace);
+  correo.addEventListener('input', () => {
+    correoSolicitado = '';
+    enlace.value = '';
+    actualizarAccionesPublicacion();
+  });
+  enlace.addEventListener('input', actualizarAccionesPublicacion);
   window.addEventListener('online', refrescar);
   window.addEventListener('offline', () => { conexion = false; mostrarEstado(); });
   function refrescarPestanaActiva() {

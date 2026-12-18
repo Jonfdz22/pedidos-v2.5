@@ -605,9 +605,13 @@
         </div>
         <div class="small" id="ventaPreciosOmitidos"></div>
         <label class="small" for="ventaPreciosCorreo">Correo autorizado para publicar</label>
-        <input type="email" id="ventaPreciosCorreo" required autocomplete="username" style="display:block;max-width:100%;margin:6px 0 10px;">
-        <label class="small" for="ventaPreciosClave">Contraseña de la cuenta autorizada</label>
-        <input type="password" id="ventaPreciosClave" required autocomplete="current-password" style="display:block;max-width:100%;margin:6px 0 10px;">
+        <input type="email" id="ventaPreciosCorreo" required autocomplete="email" style="display:block;max-width:100%;margin:6px 0 10px;">
+        <button type="button" id="ventaPreciosEnviarEnlace" class="gris" style="margin-bottom:10px;">Enviar verificación por correo</button>
+        <div id="ventaPreciosVerificacion" hidden>
+          <label class="small" for="ventaPreciosEnlace">Enlace o código de verificación</label>
+          <p class="small" id="ventaPreciosAyudaEnlace">Copia la dirección del enlace del correo sin abrirlo y pégala aquí. Si el correo trae un código, escribe el código.</p>
+          <input type="password" id="ventaPreciosEnlace" autocomplete="one-time-code" aria-describedby="ventaPreciosAyudaEnlace" maxlength="2048" style="display:block;max-width:100%;margin:6px 0 10px;">
+        </div>
         <div class="fila">
           <button type="submit" class="verde">Publicar en todas las sucursales</button>
           <button type="button" class="gris" id="ventaPreciosCancelar">Cancelar</button>
