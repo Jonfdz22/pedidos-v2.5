@@ -1,4 +1,4 @@
-const C = 'fc-relma-v34-importar-pedido-excel';
+const C = 'fc-relma-v35-precios-exclusivos-venta';
 
 // Recursos que SIEMPRE se cachean al instalar
 const PRECACHE = [

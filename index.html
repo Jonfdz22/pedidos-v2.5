@@ -4327,6 +4327,15 @@ function ventaRapidaInit() {
   window.preciosVenta?.refrescar();
 }
 
+function claveDeVenta(sku) {
+  return String(sku ?? '').trim().replace(/\s+/g, ' ').toUpperCase();
+}
+
+function importeDeVenta(precio) {
+  const importe = Number(precio);
+  return Number.isFinite(importe) && importe > 0 ? importe : null;
+}
+
 function ventaRapidaBuscar() {
   const inp = document.getElementById('ventaRapidaBusqueda');
   const q = inp ? inp.value.toLowerCase().trim() : '';
@@ -4334,12 +4343,17 @@ function ventaRapidaBuscar() {
   if (!cont) return;
   if (!q) { cont.innerHTML = ''; return; }
   const todos = new Map();
-  inventarioBase.forEach(p => todos.set(p.sku.toUpperCase(), { sku: p.sku, descripcion: p.descripcion || '', precio: p.precio || 0, um: detectarUM(p.sku), fuente: 'Sistema' }));
-  productos.forEach(p => { const k = p.sku.toUpperCase(); if (!todos.has(k)) todos.set(k, { ...p, fuente: 'PDF' }); });
-  productosManuales.forEach(p => { const k = p.sku.toUpperCase(); if (!todos.has(k)) todos.set(k, { ...p, fuente: 'Manual' }); });
+  for (const p of [...inventarioBase, ...productosManuales]) {
+    const sku = claveDeVenta(p.sku);
+    if (!todos.has(sku)) todos.set(sku, { sku, descripcion: p.descripcion || '', precio: null });
+  }
+  for (const p of productos) {
+    const sku = claveDeVenta(p.sku);
+    todos.set(sku, { sku, descripcion: todos.get(sku)?.descripcion || p.descripcion || '', precio: importeDeVenta(p.precio) });
+  }
   for (const [sku, publicado] of window.preciosVenta?.entradas() ?? []) {
     const anterior = todos.get(sku);
-    todos.set(sku, { sku, descripcion: anterior?.descripcion || publicado.descripcion, precio: publicado.precio });
+    todos.set(sku, { sku, descripcion: publicado.descripcion || anterior?.descripcion || '', precio: importeDeVenta(publicado.precio) ?? anterior?.precio ?? null });
   }
   const arr = Array.from(todos.values());
   const filtrados = arr.filter(p => p.sku.toLowerCase().includes(q) || (p.descripcion || '').toLowerCase().includes(q)).slice(0, 20);
@@ -4348,7 +4362,7 @@ function ventaRapidaBuscar() {
     filtrados.map(p => `<tr class="resultado" data-sku="${esc(p.sku)}">
       <td style="font-family:monospace; font-size:12px;">${esc(p.sku)}</td>
       <td class="small">${esc(p.descripcion || '')}</td>
-      <td style="text-align:right;">$${(p.precio||0).toFixed(2)}</td>
+      <td style="text-align:right;">${p.precio === null ? '<strong>Sin precio de venta</strong><div class="small">Comunícate con soporte</div>' : '$' + p.precio.toFixed(2)}</td>
       <td style="text-align:center;">→</td></tr>`).join('') + '</tbody></table>';
   cont.querySelectorAll('[data-sku]').forEach(fila => {
     fila.onclick = () => ventaRapidaAgregar(fila.dataset.sku);
@@ -4369,60 +4383,62 @@ function ventaRapidaTecla(e) {
 }
 
 function buscarPreciosDeSku(sku) {
-  const s = String(sku).toUpperCase();
-  const promo = productos.find(x => x.sku.toUpperCase() === s);
-  const sistema = inventarioBase.find(x => x.sku.toUpperCase() === s);
-  const manual = productosManuales.find(x => x.sku.toUpperCase() === s);
+  const clave = claveDeVenta(sku);
+  const promo = productos.find(p => claveDeVenta(p.sku) === clave);
+  const publicado = window.preciosVenta?.obtener(clave);
+  const precioPromo = importeDeVenta(promo?.precio);
+  const precioNormal = importeDeVenta(publicado?.precio);
+  const referencia = precioNormal !== null ? promo || buscarProductoPorSku(clave) : null;
   return {
-    promo: promo ? { sku: promo.sku, descripcion: promo.descripcion, precio: promo.precio || 0, um: promo.um || detectarUM(promo.sku), fuente: 'PDF' } : null,
-    sistema: sistema ? { sku: sistema.sku, descripcion: sistema.descripcion || '', precio: sistema.precio || 0, um: detectarUM(sistema.sku), fuente: 'Sistema' } : null,
-    manual: manual ? { sku: manual.sku, descripcion: manual.descripcion, precio: manual.precio || 0, um: manual.um || detectarUM(manual.sku), fuente: 'Manual' } : null
+    promo: precioPromo !== null ? { ...promo, sku: clave, precio: precioPromo } : null,
+    normal: precioNormal !== null ? {
+      sku: clave,
+      descripcion: publicado.descripcion || referencia?.descripcion || clave,
+      um: referencia?.um || detectarUM(clave),
+      precio: precioNormal
+    } : null
   };
+}
+
+function avisarSinPrecioVenta(sku) {
+  feedbackError();
+  toast(`${sku} · Sin precio de venta. Comunícate con soporte.`, 'error');
 }
 
 function ventaRapidaAgregar(sku) {
   if (!permisoPestana('ventas')) return;
-  const precios = buscarPreciosDeSku(sku);
-  const promo = precios.promo;
-  const base = precios.sistema || precios.manual || promo;
-  const publicado = window.preciosVenta?.obtener(sku);
-  const otro = publicado ? {
-    sku: String(sku).trim().toUpperCase(),
-    descripcion: base?.descripcion || publicado.descripcion || String(sku),
-    um: base?.um || detectarUM(sku),
-    precio: publicado.precio
-  } : precios.sistema || precios.manual;
+  const { promo, normal } = buscarPreciosDeSku(sku);
 
   // Si hay PROMO y hay otro precio distinto → preguntar
-  if (promo && otro && Math.abs(promo.precio - otro.precio) > 0.01) {
+  if (promo && normal && Math.abs(promo.precio - normal.precio) > 0.01) {
     const usarPromo = confirm(
       '📢 PROMOCIÓN VIGENTE\n\n' +
       promo.sku + '\n' +
       (promo.descripcion || '') + '\n\n' +
       '🏷️ Promo:   $' + promo.precio.toFixed(2) + '\n' +
-      '📦 Normal:  $' + otro.precio.toFixed(2) + '\n\n' +
+      '📦 Normal:  $' + normal.precio.toFixed(2) + '\n\n' +
       '[Aceptar]   = Aplicar PROMO ($' + promo.precio.toFixed(2) + ')\n' +
-      '[Cancelar] = Precio NORMAL ($' + otro.precio.toFixed(2) + ')'
+      '[Cancelar] = Precio NORMAL ($' + normal.precio.toFixed(2) + ')'
     );
-    const elegido = usarPromo ? promo : otro;
+    const elegido = usarPromo ? promo : normal;
     _ventaRapidaAgregarProducto(elegido, usarPromo);
     return;
   }
 
   // Solo hay un precio → agregar directo
-  const p = publicado ? otro : promo || otro;
-  if (!p) { feedbackError(); toast('❌ No encontrado: ' + sku, 'error'); return; }
+  const p = normal || promo;
+  if (!p) { avisarSinPrecioVenta(sku); return; }
   _ventaRapidaAgregarProducto(p, p === promo);
 }
 
 function _ventaRapidaAgregarProducto(p, esPromo) {
-  const ex = ventaRapidaActual.find(x => x.sku === p.sku);
+  const ex = ventaRapidaActual.find(x => claveDeVenta(x.sku) === p.sku);
   if (ex) {
     ex.cantidad++;
   } else {
     const precioBase = p.precio || 0;
     const precioRedondeado = redondearPrecio(precioBase);
-    const um = p.um || 'PIEZA';
+    const um = p.um || detectarUM(p.sku);
     ventaRapidaActual.push({
       sku: p.sku,
       descripcion: p.descripcion || '',
@@ -4525,9 +4541,20 @@ function ventaRapidaCancelar() {
   toast('🗑 Venta cancelada');
 }
 
+function ticketConPreciosDisponibles() {
+  const faltante = ventaRapidaActual.find(item => {
+    const { normal, promo } = buscarPreciosDeSku(item.sku);
+    return !normal && !promo;
+  });
+  if (!faltante) return true;
+  avisarSinPrecioVenta(faltante.sku);
+  return false;
+}
+
 function ventaRapidaCobrar() {
   if (!permisoPestana('ventas')) return;
   if (!ventaRapidaActual.length) { toast('Ticket vacío', 'warn'); return; }
+  if (!ticketConPreciosDisponibles()) return;
   const total = ventaRapidaActual.reduce((s, it) => s + it.cantidad * it.precio, 0);
   document.getElementById('cobrarTotal').textContent = '$' + redondearPrecio(total).toFixed(2);
   ventaRapidaMetodo = 'efectivo';
@@ -4597,6 +4624,7 @@ function cerrarModalVentaCobrar() { const m = document.getElementById('modalVent
 
 function ventaConfirmar() {
   if (!permisoPestana('ventas')) return;
+  if (!ventaRapidaActual.length || !ticketConPreciosDisponibles()) return;
   const total = ventaRapidaActual.reduce((s, it) => s + it.cantidad * it.precio, 0);
   const rec = ventaRapidaMetodo === 'efectivo' ? (parseFloat(document.getElementById('cobrarRecibido').value) || 0) : total;
   if (ventaRapidaMetodo === 'efectivo' && rec < total) { alert('El monto recibido (' + rec.toFixed(2) + ') es menor al total (' + total.toFixed(2) + ').'); return; }
