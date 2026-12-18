@@ -415,6 +415,8 @@
   </div>
   <div class="acciones-fijas">
     <button class="verde" onclick="exportarExcel()">📥 Exportar Excel</button>
+    <button class="gris" type="button" id="pedidoImportarExcel">📤 Importar Excel</button>
+    <input type="file" id="pedidoArchivoExcel" accept=".xlsx,.xls" hidden>
     <button class="rojo" onclick="limpiarPedido()">🗑 Limpiar</button>
   </div>
 </div>
@@ -945,6 +947,25 @@
             onclick="cerrarModalImportar()">
       <div style="font-size:15px; font-weight:bold;">❌ CANCELAR</div>
     </button>
+  </div>
+</div>
+
+<div class="modal-bg" id="modalImportarPedido">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="pedidoImportarTitulo" style="max-width:660px;">
+    <h3 id="pedidoImportarTitulo">Importar pedido</h3>
+    <p class="small" id="pedidoImportarDestino"></p>
+    <p class="ayuda" id="pedidoImportarEstado" role="status"></p>
+    <div class="tabla-scroll" id="pedidoImportarDetalles" style="max-height:45vh;" hidden>
+      <table>
+        <thead><tr><th>Clave</th><th>Descripción</th><th>Actual</th><th>Pido</th><th>Cambio</th></tr></thead>
+        <tbody id="pedidoImportarFilas"></tbody>
+      </table>
+    </div>
+    <ul class="small" id="pedidoImportarAvisos" hidden></ul>
+    <div class="fila" style="margin-top:14px;">
+      <button class="verde" type="button" id="pedidoImportarAplicar" disabled>Aplicar al pedido</button>
+      <button class="gris" type="button" id="pedidoImportarCancelar">Cerrar</button>
+    </div>
   </div>
 </div>
 
@@ -3828,6 +3849,7 @@ function cambiarPestana(t) {
     return;
   }
   if (tabActual === 'muebles' && t !== 'muebles') window.sesionesMueble?.pausarCamara();
+  if (tabActual === 'pedido' && t !== 'pedido') window.pedidosExcel?.cerrar();
   if (tabActual === 'ventas' && t !== 'ventas' && !permisoPestana('ventas')) {
     cerrarCamara();
     for (const id of ['modalVentaCobrar','modalVentaTicket','modalCierreCaja']) {
@@ -4981,9 +5003,12 @@ function ventaRapidaExportar() {
 function guardarEstado() {
   try {
     localStorage.setItem(KEY_STATE, JSON.stringify({ productos, productosManuales, pedido, vinculos, fecha: new Date().toISOString() }));
+  } catch(e) { return false; }
+  try {
     localStorage.setItem(KEY_MAP, JSON.stringify(vinculos));
     localStorage.setItem(KEY_MANUAL, JSON.stringify(productosManuales));
   } catch(e) {}
+  return true;
 }
 function cargarEstado() {
   try {
@@ -7867,5 +7892,6 @@ window.addEventListener('pagehide', () => {
 </style>
 <script defer src="sesiones-muebles.js"></script>
 <script defer src="precios-venta.js"></script>
+<script defer src="pedidos-excel.js"></script>
 </body>
 </html>
